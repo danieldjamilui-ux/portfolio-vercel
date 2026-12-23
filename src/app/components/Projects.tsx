@@ -22,18 +22,20 @@ interface Project {
   featured?: boolean;
 }
 
-// Label dan warna untuk tiap jenis proyek. Nama kelas ditulis lengkap agar terbaca Tailwind
+// Label, ikon, dan warna untuk tiap jenis proyek. Nama kelas ditulis lengkap agar terbaca Tailwind
 const TYPE_META: Record<
   ProjectType,
-  { label: string; icon: LucideIcon; className: string }
+  { label: string; linkLabel: string; icon: LucideIcon; className: string }
 > = {
   web: {
     label: "Website",
+    linkLabel: "Buka Website",
     icon: Globe,
     className: "border-amber-300/50 bg-amber-300/10 text-amber-300",
   },
   app: {
     label: "Mobile App",
+    linkLabel: "Lihat Demo",
     icon: Smartphone,
     className: "border-red-500/50 bg-red-500/10 text-red-400",
   },
@@ -109,6 +111,10 @@ const cardVariants: Variants = {
   visible: { opacity: 1, y: 0 },
 };
 
+// Gaya dasar tombol aksi. Tinggi minimum 44px agar mudah ditekan dengan jari
+const actionBase =
+  "inline-flex min-h-[44px] items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-900";
+
 export function Projects() {
   const { ref, inView } = useInView({ threshold: 0.1 });
   const [timedOut, setTimedOut] = useState(false);
@@ -161,6 +167,7 @@ export function Projects() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-stretch">
           {projects.map((project, index) => {
             const meta = TYPE_META[project.type];
+            const hasLinks = Boolean(project.link || project.github);
 
             return (
               <motion.article
@@ -172,7 +179,7 @@ export function Projects() {
                 whileHover={{ y: -6 }}
                 className="group relative flex flex-col"
               >
-                {/* Glow merah saat hover */}
+                {/* Glow merah saat hover (desktop) */}
                 <div className="absolute -inset-1 bg-gradient-to-r from-red-600 to-amber-500 rounded-2xl opacity-0 group-hover:opacity-20 blur-xl transition-opacity duration-500" />
 
                 <div className="relative bg-neutral-900/90 backdrop-blur-sm rounded-2xl overflow-hidden border border-white/10 group-hover:border-red-600/50 transition-colors duration-300 h-full flex flex-col">
@@ -183,42 +190,10 @@ export function Projects() {
                       alt={project.title}
                       className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-500 rounded-lg"
                     />
-
-                    {/* Overlay: muncul saat hover, atau saat tombol di dalamnya difokus lewat keyboard */}
-                    {(project.link || project.github) && (
-                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-300 flex items-center justify-center gap-4 backdrop-blur-[2px]">
-                        {project.link && (
-                          <motion.a
-                            href={project.link}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            whileHover={{ scale: 1.1 }}
-                            whileTap={{ scale: 0.95 }}
-                            aria-label={`Lihat proyek ${project.title}`}
-                            className="p-3 bg-neutral-900/90 border border-red-600/60 rounded-full hover:bg-red-600 focus-visible:bg-red-600 focus-visible:outline-none transition-colors text-white"
-                          >
-                            <ExternalLink className="w-5 h-5" />
-                          </motion.a>
-                        )}
-                        {project.github && (
-                          <motion.a
-                            href={project.github}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            whileHover={{ scale: 1.1 }}
-                            whileTap={{ scale: 0.95 }}
-                            aria-label={`Lihat GitHub ${project.title}`}
-                            className="p-3 bg-neutral-900/90 border border-red-600/60 rounded-full hover:bg-red-600 focus-visible:bg-red-600 focus-visible:outline-none transition-colors text-white"
-                          >
-                            <Github className="w-5 h-5" />
-                          </motion.a>
-                        )}
-                      </div>
-                    )}
                   </div>
 
-                  {/* Info proyek: label jenis, lalu judul yang bisa diklik */}
-                  <div className="p-6 md:p-7 flex-1 flex flex-col justify-center">
+                  {/* Info proyek: label jenis, judul, lalu tombol aksi yang selalu terlihat */}
+                  <div className="flex-1 flex flex-col p-6 md:p-7">
                     <span
                       className={`mb-3 inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.2em] ${meta.className}`}
                     >
@@ -232,7 +207,7 @@ export function Projects() {
                           href={project.link}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="rounded hover:underline underline-offset-4 decoration-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                          className="underline decoration-red-500/40 underline-offset-4 hover:decoration-red-500 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
                         >
                           {project.title}
                         </a>
@@ -240,9 +215,42 @@ export function Projects() {
                         project.title
                       )}
                     </h3>
+
+                    {/* Tombol aksi: selalu tampil di HP maupun desktop */}
+                    {hasLinks && (
+                      <div className="mt-auto pt-5 flex flex-wrap gap-3">
+                        {project.link && (
+                          <motion.a
+                            href={project.link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            whileTap={{ scale: 0.97 }}
+                            aria-label={`${meta.linkLabel}: ${project.title}`}
+                            className={`${actionBase} bg-red-600 text-white hover:bg-red-500 active:bg-red-700 shadow-lg shadow-red-900/40`}
+                          >
+                            <ExternalLink className="w-4 h-4 shrink-0" />
+                            {meta.linkLabel}
+                          </motion.a>
+                        )}
+
+                        {project.github && (
+                          <motion.a
+                            href={project.github}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            whileTap={{ scale: 0.97 }}
+                            aria-label={`Lihat kode GitHub: ${project.title}`}
+                            className={`${actionBase} border border-white/20 text-white hover:border-red-500/60 hover:bg-white/5 active:bg-white/10`}
+                          >
+                            <Github className="w-4 h-4 shrink-0" />
+                            GitHub
+                          </motion.a>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Garis merah di bawah kartu */}
+                  {/* Garis merah di bawah kartu (desktop) */}
                   <div className="h-1 bg-gradient-to-r from-red-600 via-red-500 to-amber-500 transform scale-x-0 group-hover:scale-x-100 transition-transform duration-500 origin-left" />
                 </div>
               </motion.article>
