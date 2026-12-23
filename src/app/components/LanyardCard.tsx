@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  animate,
   AnimatePresence,
   motion,
   useMotionTemplate,
@@ -35,9 +36,13 @@ const CV_URL =
   'https://drive.google.com/drive/folders/1mfwhtTxYWpuZYLbIud5pMf1GeKgeWVf0?usp=sharing';
 
 // Teks judul. Layout dan animasinya menyesuaikan panjang teks, jadi aman diganti kapan saja
-const TITLE_TEXT = 'Designing and engineering smart digital experiences from concept to code.';
+const TITLE_TEXT =
+  'Designing and engineering smart digital experiences from concept to code.';
 const TITLE_WORDS = TITLE_TEXT.split(' ');
 const TITLE_FONT = "'Anton', Impact, 'Haettenschweiler', sans-serif";
+
+const INTRO_NAME_WORDS = ['DANIEL', 'PAULUS'];
+const INTRO_PORTFOLIO = 'PORTFOLIO';
 
 // Foto-foto untuk bingkai Publication Design (berganti otomatis)
 const GALLERY_URLS = [
@@ -79,10 +84,16 @@ const PHOTO_FILTER = [
   'drop-shadow(0 30px 40px rgba(0,0,0,0.8))',
 ].join(' ');
 
-const EASE_OUT: [number, number, number, number] = [0.16, 1, 0.3, 1];
+const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 type Offset = { x?: number; y?: number };
 type Device = { isMobile: boolean; canHover: boolean };
+type SamplePoint = { nx: number; ny: number; lum: number };
+type SampledPortrait = {
+  naturalWidth: number;
+  naturalHeight: number;
+  points: SamplePoint[];
+};
 
 function readDevice(): Device {
   if (typeof window === 'undefined') return { isMobile: false, canHover: false };
@@ -93,7 +104,6 @@ function readDevice(): Device {
 }
 
 // Mengikuti ukuran layar dan jenis input (mouse atau sentuh).
-// Nilai awal dibaca langsung agar efek scroll memakai ukuran yang benar sejak awal.
 function useDevice(): Device {
   const [device, setDevice] = useState<Device>(readDevice);
 
@@ -125,34 +135,311 @@ function ensureAntonFont() {
 // Mencegah klik di dalam bingkai ikut membuka pratinjau
 const stopClick = (e: React.MouseEvent) => e.stopPropagation();
 
+// Kanvas butiran halus monokrom yang berkumpul membentuk siluet foto secara organik
+const ParticleRevealCanvas: React.FC<{
+  active: boolean;
+  pace: number;
+  isMobile: boolean;
+  reduce: boolean | null;
+  sampledRef: React.MutableRefObject<SampledPortrait | null>;
+}> = ({ active, pace, isMobile, reduce, sampledRef }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    if (!active || reduce) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const width = canvas.clientWidth || 320;
+    const height = canvas.clientHeight || 420;
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const maxParticles = isMobile ? 600 : 1050;
+    const sampled = sampledRef.current;
+
+    type Grain = {
+      sx: number;
+      sy: number;
+      tx: number;
+      ty: number;
+      swirl: number;
+      size: number;
+      alpha: number;
+      shade: number;
+      delay: number;
+    };
+
+    let grains: Grain[] = [];
+
+    if (sampled && sampled.points.length > 40) {
+      // Petakan titik siluet asli foto (menyamai object-contain object-bottom + scale 1.15)
+      const baseScale = Math.min(
+        width / sampled.naturalWidth,
+        height / sampled.naturalHeight
+      );
+      const finalW = sampled.naturalWidth * baseScale * 1.15;
+      const finalH = sampled.naturalHeight * baseScale * 1.15;
+      const offsetX = (width - finalW) / 2;
+      const offsetY = height - finalH;
+
+      const step = Math.max(1, Math.floor(sampled.points.length / maxParticles));
+      for (let i = 0; i < sampled.points.length && grains.length < maxParticles; i += step) {
+        const pt = sampled.points[i];
+        const tx = offsetX + pt.nx * finalW;
+        const ty = offsetY + pt.ny * finalH;
+
+        const angle = Math.random() * Math.PI * 2;
+        const dist = 20 + Math.random() * 92;
+        const sx = tx + Math.cos(angle) * dist;
+        const sy = ty + Math.sin(angle) * dist * 0.75 + 16;
+
+        grains.push({
+          sx,
+          sy,
+          tx,
+          ty,
+          swirl: (Math.random() - 0.5) * 30,
+          size: 0.9 + Math.random() * 1.15,
+          alpha: 0.24 + pt.lum * 0.48,
+          shade: Math.round(180 + pt.lum * 75),
+          delay: Math.random() * 0.24,
+        });
+      }
+    } else {
+      // Fallback halus jika gambar belum selesai disampel
+      grains = Array.from({ length: Math.min(480, maxParticles) }, () => {
+        const ty = height * (0.16 + Math.random() * 0.82);
+        const spread = ty < height * 0.42 ? 0.16 : 0.32;
+        const tx = width * (0.5 + (Math.random() - 0.5) * spread);
+        const angle = Math.random() * Math.PI * 2;
+        const dist = 20 + Math.random() * 78;
+        return {
+          sx: tx + Math.cos(angle) * dist,
+          sy: ty + Math.sin(angle) * dist * 0.75 + 14,
+          tx,
+          ty,
+          swirl: (Math.random() - 0.5) * 26,
+          size: 0.9 + Math.random() * 1.1,
+          alpha: 0.22 + Math.random() * 0.36,
+          shade: Math.round(195 + Math.random() * 60),
+          delay: Math.random() * 0.24,
+        };
+      });
+    }
+
+    // Durasi butiran berkumpul sedikit dilambatkan agar gerakannya terasa lebih halus
+    const durationMs = 2150 * pace;
+    let start: number | null = null;
+    let rafId = 0;
+
+    const draw = (now: number) => {
+      if (start === null) start = now;
+      const elapsed = now - start;
+      const rawT = Math.min(elapsed / durationMs, 1);
+
+      ctx.clearRect(0, 0, width, height);
+
+      for (const g of grains) {
+        const localT = Math.max(0, Math.min((rawT - g.delay) / (1 - g.delay), 1));
+        const eased = 1 - Math.pow(1 - localT, 4);
+        const arcOffset = Math.sin(localT * Math.PI) * g.swirl;
+
+        const dx = g.tx - g.sx;
+        const dy = g.ty - g.sy;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+
+        const x = g.sx + dx * eased + nx * arcOffset;
+        const y = g.sy + dy * eased + ny * arcOffset;
+
+        const fadeIn = Math.min(localT / 0.22, 1);
+        const fadeOut = localT > 0.6 ? Math.max(0, 1 - (localT - 0.6) / 0.4) : 1;
+        const opacity = g.alpha * fadeIn * fadeOut;
+
+        if (opacity <= 0.01) continue;
+
+        ctx.fillStyle = `rgba(${g.shade}, ${g.shade}, ${Math.min(255, g.shade + 4)}, ${opacity})`;
+        ctx.fillRect(x, y, g.size, g.size);
+      }
+
+      if (rawT < 1) {
+        rafId = window.requestAnimationFrame(draw);
+      } else {
+        ctx.clearRect(0, 0, width, height);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(draw);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [active, pace, isMobile, reduce, sampledRef]);
+
+  if (reduce) return null;
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+    />
+  );
+};
+
 export const LanyardCard: React.FC = () => {
   const reduce = useReducedMotion();
   const { isMobile, canHover } = useDevice();
   const heroRef = useRef<HTMLDivElement>(null);
+  const dispRef = useRef<SVGFEDisplacementMapElement>(null);
+  const sampledRef = useRef<SampledPortrait | null>(null);
+  const [introDone, setIntroDone] = useState<boolean>(() => Boolean(reduce));
   const [activeSlide, setActiveSlide] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
 
-  // Di HP, gerakan dibuat lebih cepat dan lebih ringan
-  const pace = isMobile ? 0.75 : 1;
+  // Di HP, gerakan dibuat sedikit lebih ringkas namun tetap lembut
+  const pace = isMobile ? 0.85 : 1;
   // Intensitas parallax dan scroll dikurangi di layar kecil
   const k = isMobile ? 0.5 : 1;
 
-  // Animasi masuk hero: elemen bergeser sambil dari blur ke tajam.
-  // Di HP blur dimatikan agar lebih ringan.
-  const enter = (delay: number, { x = 0, y = 0 }: Offset = {}, duration = 0.8) => ({
-    initial: reduce ? false : { opacity: 0, x, y, ...(isMobile ? {} : { filter: 'blur(8px)' }) },
-    animate: { opacity: 1, x: 0, y: 0, ...(isMobile ? {} : { filter: 'blur(0px)' }) },
-    transition: { delay: delay * pace, duration: duration * pace, ease: EASE_OUT },
-  });
+  // Durasi babak pembuka (Nama -> PORTFOLIO -> menyambung halus ke Foto)
+  const introHoldMs = isMobile ? 2500 : 3000;
 
-  // Animasi tirai untuk bagian About. Langsung muncul saat halaman dibuka
-  // (tidak menunggu scroll), sehingga teks selalu terlihat.
-  const reveal = (index = 0) => ({
-    initial: reduce ? false : { clipPath: 'inset(0% 0% 100% 0%)', opacity: 0 },
-    animate: { clipPath: 'inset(0% 0% 0% 0%)', opacity: 1 },
-    transition: { delay: (1.2 + index * 0.12) * pace, duration: 1 * pace, ease: EASE_OUT },
-  });
+  // Ambil sampel siluet foto di latar belakang selama babak nama diputar
+  useEffect(() => {
+    if (reduce) return;
+    let cancelled = false;
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (cancelled) return;
+      try {
+        const sw = 120;
+        const sh = Math.max(60, Math.round((img.naturalHeight / img.naturalWidth) * sw));
+        const off = document.createElement('canvas');
+        off.width = sw;
+        off.height = sh;
+        const octx = off.getContext('2d');
+        if (!octx) return;
+
+        octx.drawImage(img, 0, 0, sw, sh);
+        const { data } = octx.getImageData(0, 0, sw, sh);
+        const points: SamplePoint[] = [];
+
+        for (let y = 0; y < sh; y += 2) {
+          for (let x = 0; x < sw; x += 2) {
+            const idx = (y * sw + x) * 4;
+            const a = data[idx + 3];
+            if (a > 45) {
+              const lum =
+                (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]) / 255;
+              points.push({
+                nx: x / sw,
+                ny: y / sh,
+                lum: 0.25 + lum * 0.75,
+              });
+            }
+          }
+        }
+
+        sampledRef.current = {
+          naturalWidth: img.naturalWidth,
+          naturalHeight: img.naturalHeight,
+          points,
+        };
+      } catch {
+        // Fallback otomatis jika browser membatasi akses piksel cross-origin
+      }
+    };
+    img.src = PHOTO_URL;
+
+    return () => {
+      cancelled = true;
+    };
+  }, [reduce]);
+
+  // Timer otomatis untuk mengakhiri panggung intro setelah nama & PORTFOLIO selesai
+  useEffect(() => {
+    if (reduce) {
+      setIntroDone(true);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIntroDone(true);
+    }, introHoldMs);
+    return () => window.clearTimeout(timer);
+  }, [reduce, introHoldMs]);
+
+  // Animasikan tekstur butiran halus foto (scale: 26 -> 0) tepat saat masuk hero
+  useEffect(() => {
+    const el = dispRef.current;
+    if (!el) return;
+
+    if (reduce) {
+      el.setAttribute('scale', '0');
+      return;
+    }
+
+    if (!introDone) {
+      el.setAttribute('scale', '26');
+      return;
+    }
+
+    const controls = animate(26, 0, {
+      delay: 0.2 * pace,
+      duration: 2.0 * pace,
+      ease: EASE_OUT,
+      onUpdate: (latest) => {
+        dispRef.current?.setAttribute('scale', latest.toFixed(2));
+      },
+    });
+
+    return () => controls.stop();
+  }, [introDone, pace, reduce]);
+
+  // Kunci scroll sementara saat tirai intro atau lightbox aktif
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const shouldLock = (!introDone && !reduce) || isOpen;
+    if (!shouldLock) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [introDone, isOpen, reduce]);
+
+  // Animasi masuk hero: menunggu tirai intro selesai, lalu elemen masuk bertahap
+  const enter = (delay: number, { x = 0, y = 0 }: Offset = {}, duration = 0.95) => {
+    const hidden = { opacity: 0, x, y, ...(isMobile ? {} : { filter: 'blur(6px)' }) };
+    const shown = { opacity: 1, x: 0, y: 0, ...(isMobile ? {} : { filter: 'blur(0px)' }) };
+    return {
+      initial: reduce ? false : hidden,
+      animate: introDone ? shown : hidden,
+      transition: introDone
+        ? { delay: delay * pace, duration: duration * pace, ease: EASE_OUT }
+        : { duration: 0 },
+    };
+  };
+
+  // Animasi tirai naik untuk bagian About
+  const reveal = (index = 0) => {
+    const hidden = { clipPath: 'inset(0% 0% 100% 0%)', opacity: 0, y: 14 };
+    const shown = { clipPath: 'inset(0% 0% 0% 0%)', opacity: 1, y: 0 };
+    return {
+      initial: reduce ? false : hidden,
+      animate: introDone ? shown : hidden,
+      transition: introDone
+        ? { delay: (1.1 + index * 0.12) * pace, duration: 1.05 * pace, ease: EASE_OUT }
+        : { duration: 0 },
+    };
+  };
 
   // Posisi kursor atau jari di dalam hero (0 sampai 1)
   const px = useMotionValue(0.5);
@@ -173,7 +460,10 @@ export const LanyardCard: React.FC = () => {
   const photoRotateX = useTransform(sy, [0, 1], [5, -5]);
 
   // Scroll: hero perlahan tenggelam dan memudar saat digulir
-  const { scrollYProgress } = useScroll({ target: heroRef, offset: ['start start', 'end start'] });
+  const { scrollYProgress } = useScroll({
+    target: heroRef,
+    offset: ['start start', 'end start'],
+  });
   const titleScrollY = useTransform(scrollYProgress, [0, 1], [0, -140 * k]);
   const titleScrollOpacity = useTransform(scrollYProgress, [0, 0.85], [1, 0.1]);
   const nameScrollY = useTransform(scrollYProgress, [0, 1], [0, -70 * k]);
@@ -201,8 +491,7 @@ export const LanyardCard: React.FC = () => {
     });
   }, []);
 
-  // Auto-rotate bingkai Publication Design. Berhenti saat kursor di atas bingkai
-  // atau saat pratinjau sedang terbuka.
+  // Auto-rotate bingkai Publication Design.
   useEffect(() => {
     if (isPaused || isOpen || EDIT_GALLERY.length <= 1) return;
     const timer = window.setInterval(() => {
@@ -211,8 +500,7 @@ export const LanyardCard: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [isPaused, isOpen]);
 
-  // Saat pratinjau terbuka: tombol Esc menutup, panah kiri/kanan berpindah foto,
-  // dan scroll halaman di belakang dikunci
+  // Kontrol keyboard saat pratinjau terbuka
   useEffect(() => {
     if (!isOpen) return;
 
@@ -226,14 +514,8 @@ export const LanyardCard: React.FC = () => {
       }
     };
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     document.addEventListener('keydown', onKey);
-
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prevOverflow;
-    };
+    return () => document.removeEventListener('keydown', onKey);
   }, [isOpen]);
 
   const handlePrevSlide = () => {
@@ -268,7 +550,6 @@ export const LanyardCard: React.FC = () => {
     gy.set(0.5);
   };
 
-  // Buka pratinjau lewat klik atau tombol Enter/Spasi saat bingkai difokus
   const handleImageKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === 'Enter' || e.key === ' ') {
@@ -279,10 +560,129 @@ export const LanyardCard: React.FC = () => {
 
   const currentEdit = EDIT_GALLERY[activeSlide];
 
-  // Nomor huruf untuk mengatur urutan kemunculan judul
   let letterIndex = 0;
+  let introNameIdx = 0;
 
-  // Pratinjau besar. Dirender lewat portal agar tidak terpengaruh tilt atau scroll hero
+  // TAHAP 1 & 2: Panggung Intro Editorial (Nama muncul santai huruf demi huruf -> PORTFOLIO -> transisi lembut ke foto)
+  const introStageOverlay = (
+    <AnimatePresence>
+      {!introDone && !reduce && (
+        <motion.div
+          key="intro-stage-curtain"
+          onClick={() => setIntroDone(true)}
+          initial={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -28, scale: 1.015 }}
+          transition={{ duration: 0.95 * pace, ease: EASE_OUT }}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#060608] px-6 text-center select-none cursor-pointer overflow-hidden"
+        >
+          {/* Cahaya atmosfer studio yang bernapas halus */}
+          <motion.div
+            aria-hidden
+            initial={{ opacity: 0, scale: 0.7 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 1.5 * pace, ease: EASE_OUT }}
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse 52% 40% at 50% 50%, rgba(220,38,38,0.18), rgba(0,0,0,0) 72%)',
+            }}
+          />
+
+          <div className="relative z-10 flex flex-col items-center">
+            {/* 1a. "Hello, I'm" naik halus dari balik mask */}
+            <div className="overflow-hidden">
+              <motion.p
+                initial={{ y: '115%', opacity: 0 }}
+                animate={{ y: '0%', opacity: 1 }}
+                transition={{ delay: 0.08 * pace, duration: 0.8 * pace, ease: EASE_OUT }}
+                className="italic text-base sm:text-xl font-light text-white/70"
+              >
+                Hello, I&apos;m
+              </motion.p>
+            </div>
+
+            {/* 1b. Nama "DANIEL PAULUS" huruf satu per satu dengan ritme lebih tenang */}
+            <motion.h2
+              aria-label="Daniel Paulus"
+              initial={{ letterSpacing: '0.07em' }}
+              animate={{ letterSpacing: '-0.015em' }}
+              transition={{ delay: 0.25 * pace, duration: 1.25 * pace, ease: EASE_OUT }}
+              className="mt-2 flex flex-wrap items-center justify-center gap-x-3 sm:gap-x-4 text-3xl sm:text-5xl md:text-6xl font-black uppercase text-white"
+            >
+              {INTRO_NAME_WORDS.map((word) => (
+                <span key={word} className="inline-flex overflow-hidden py-1">
+                  {Array.from(word).map((ch, ci) => {
+                    const delay = (0.22 + introNameIdx * 0.055) * pace;
+                    introNameIdx += 1;
+                    return (
+                      <motion.span
+                        key={ci}
+                        initial={{ y: '108%', opacity: 0 }}
+                        animate={{ y: '0%', opacity: 1 }}
+                        transition={{ delay, duration: 0.8 * pace, ease: EASE_OUT }}
+                        className="inline-block"
+                      >
+                        {ch}
+                      </motion.span>
+                    );
+                  })}
+                </span>
+              ))}
+            </motion.h2>
+
+            {/* Gelar & bidang menyusul lembut */}
+            <motion.p
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.85 * pace, duration: 0.8 * pace, ease: EASE_OUT }}
+              className="mt-2 flex items-center gap-2.5 text-[11px] sm:text-xs font-medium uppercase tracking-[0.28em] text-white/55"
+            >
+              <span>S.Kom</span>
+              <span className="h-1 w-1 rounded-full bg-amber-300/80" />
+              <span>Informatics</span>
+            </motion.p>
+
+            {/* Garis tipis pemisah */}
+            <motion.div
+              aria-hidden
+              initial={{ scaleX: 0, opacity: 0 }}
+              animate={{ scaleX: 1, opacity: 1 }}
+              transition={{ delay: 1.05 * pace, duration: 0.8 * pace, ease: EASE_OUT }}
+              className="mt-5 h-px w-28 sm:w-40 origin-center bg-gradient-to-r from-transparent via-white/30 to-transparent"
+            />
+
+            {/* 2. Tulisan "PORTFOLIO" muncul huruf satu per satu dengan tempo lebih tenang */}
+            <motion.p
+              aria-label={INTRO_PORTFOLIO}
+              style={{ fontFamily: TITLE_FONT }}
+              initial={{ letterSpacing: '0.28em' }}
+              animate={{ letterSpacing: '0.18em' }}
+              transition={{ delay: 1.25 * pace, duration: 1.2 * pace, ease: EASE_OUT }}
+              className="mt-5 flex items-center justify-center overflow-hidden text-3xl sm:text-5xl md:text-6xl uppercase text-red-600 drop-shadow-[0_0_30px_rgba(220,38,38,0.38)]"
+            >
+              {Array.from(INTRO_PORTFOLIO).map((ch, idx) => (
+                <motion.span
+                  key={idx}
+                  initial={{ y: '105%', opacity: 0 }}
+                  animate={{ y: '0%', opacity: 1 }}
+                  transition={{
+                    delay: (1.28 + idx * 0.075) * pace,
+                    duration: 0.8 * pace,
+                    ease: EASE_OUT,
+                  }}
+                  className="inline-block"
+                >
+                  {ch}
+                </motion.span>
+              ))}
+            </motion.p>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  // Pratinjau besar (portal)
   const lightbox = (
     <AnimatePresence>
       {isOpen && (
@@ -315,7 +715,11 @@ export const LanyardCard: React.FC = () => {
                   key={`lightbox-${activeSlide}`}
                   src={currentEdit.src}
                   alt={currentEdit.title}
-                  initial={reduce ? false : { opacity: 0, clipPath: 'inset(0% 100% 0% 0%)', scale: 1.03 }}
+                  initial={
+                    reduce
+                      ? false
+                      : { opacity: 0, clipPath: 'inset(0% 100% 0% 0%)', scale: 1.03 }
+                  }
                   animate={{ opacity: 1, clipPath: 'inset(0% 0% 0% 0%)', scale: 1 }}
                   exit={{ opacity: 0, scale: 0.98 }}
                   transition={{ duration: 0.6 * pace, ease: EASE_OUT }}
@@ -324,7 +728,6 @@ export const LanyardCard: React.FC = () => {
                 />
               </AnimatePresence>
 
-              {/* Tombol tutup */}
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
@@ -334,7 +737,6 @@ export const LanyardCard: React.FC = () => {
                 <X className="h-5 w-5" />
               </button>
 
-              {/* Tombol prev/next */}
               {EDIT_GALLERY.length > 1 && (
                 <>
                   <button
@@ -385,16 +787,16 @@ export const LanyardCard: React.FC = () => {
         onPointerLeave={resetHeroPointer}
         className="relative w-full overflow-hidden select-none flex flex-col md:block md:h-[min(760px,90vh)]"
       >
-        {/* Cahaya merah latar yang mengembang */}
+        {/* Cahaya merah latar yang mekar lembut setelah intro selesai */}
         <motion.div
           aria-hidden
-          initial={reduce ? false : { opacity: 0, scale: 1.2 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 2 * pace, ease: EASE_OUT }}
+          initial={reduce ? false : { opacity: 0, scale: 0.7 }}
+          animate={introDone ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.7 }}
+          transition={introDone ? { duration: 1.8 * pace, ease: EASE_OUT } : { duration: 0 }}
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(ellipse 60% 45% at 50% 55%, rgba(220,38,38,0.3) 0%, rgba(0,0,0,0) 70%)',
+              'radial-gradient(ellipse 60% 45% at 50% 55%, rgba(220,38,38,0.32) 0%, rgba(0,0,0,0) 70%)',
           }}
         />
 
@@ -405,53 +807,71 @@ export const LanyardCard: React.FC = () => {
           style={{ background: spotlight, mixBlendMode: 'screen' }}
         />
 
-        {/* 1. Teks nama, bergerak mengikuti kursor dan memudar saat scroll */}
+        {/* 1. Teks nama pojok kiri (menyusul halus setelah foto mulai terbentuk) */}
         <motion.div
           style={{ x: nameX, y: nameScrollY, opacity: nameScrollOpacity }}
           className="md:absolute md:z-20 md:left-14 md:top-[15%]"
         >
           <motion.p
-            {...enter(0.4, { x: -24 })}
+            {...enter(0.65, { y: 12 }, 0.9)}
             className="mt-12 md:mt-0 px-5 md:px-0 italic text-2xl sm:text-3xl md:text-4xl font-light text-white"
           >
             Hello, I&apos;m
           </motion.p>
 
           <motion.h2
-            initial={reduce ? false : { clipPath: 'inset(0% 100% 0% 0%)', opacity: 0 }}
-            animate={{ clipPath: 'inset(0% 0% 0% 0%)', opacity: 1 }}
-            transition={{ delay: 0.55 * pace, duration: 1.1 * pace, ease: EASE_OUT }}
+            initial={
+              reduce ? false : { clipPath: 'inset(0% 100% 0% 0%)', opacity: 0 }
+            }
+            animate={
+              introDone
+                ? { clipPath: 'inset(0% 0% 0% 0%)', opacity: 1 }
+                : { clipPath: 'inset(0% 100% 0% 0%)', opacity: 0 }
+            }
+            transition={
+              introDone
+                ? { delay: 0.78 * pace, duration: 1.1 * pace, ease: EASE_OUT }
+                : { duration: 0 }
+            }
             className="mt-2 px-5 md:px-0 text-2xl sm:text-3xl md:text-5xl font-black uppercase text-white leading-tight whitespace-nowrap drop-shadow-[0_2px_12px_rgba(0,0,0,0.6)]"
           >
             Daniel Paulus
           </motion.h2>
 
           <motion.p
-            initial={reduce ? false : { opacity: 0, letterSpacing: '0.7em' }}
-            animate={{ opacity: 1, letterSpacing: '0.25em' }}
-            transition={{ delay: 0.75 * pace, duration: 1.2 * pace, ease: EASE_OUT }}
+            initial={reduce ? false : { opacity: 0, letterSpacing: '0.55em' }}
+            animate={
+              introDone
+                ? { opacity: 1, letterSpacing: '0.25em' }
+                : { opacity: 0, letterSpacing: '0.55em' }
+            }
+            transition={
+              introDone
+                ? { delay: 0.95 * pace, duration: 1.0 * pace, ease: EASE_OUT }
+                : { duration: 0 }
+            }
             className="mt-2 px-5 md:px-0 text-xs md:text-sm font-semibold uppercase text-white/90"
           >
             S.Kom
           </motion.p>
 
           <motion.p
-            {...enter(0.9, { x: -24 }, 0.6)}
+            {...enter(1.08, { x: -16 }, 0.75)}
             className="mt-3 px-5 md:px-0 flex items-center gap-2 text-xs md:text-sm font-semibold uppercase tracking-widest text-white"
           >
             <motion.span
               aria-hidden
-              animate={reduce ? undefined : { scale: [1, 1.6, 1], opacity: [1, 0.5, 1] }}
-              transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut', delay: 1.6 }}
+              animate={reduce ? undefined : { scale: [1, 1.5, 1], opacity: [1, 0.5, 1] }}
+              transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut', delay: 1.8 }}
               className="w-2 h-2 bg-amber-300 rounded-full shrink-0"
             />
             Informatics
           </motion.p>
         </motion.div>
 
-        {/* 2 & 3. Judul dan foto */}
+        {/* 2 & 3. Judul dan Foto */}
         <div className="order-1 grid grid-cols-1 md:contents">
-          {/* Judul: setiap huruf berputar naik seperti dibalik, bergerak berlawanan dengan kursor */}
+          {/* Judul besar merah: naik lembut huruf per huruf dengan tempo lebih santai */}
           <motion.div
             style={{ x: titleX, y: titleScrollY, opacity: titleScrollOpacity }}
             className="row-start-2 col-start-1 relative z-10 self-start w-full mt-4 px-5 md:mt-0 md:px-14 md:absolute md:inset-x-0 md:top-[44%] pointer-events-none"
@@ -472,15 +892,23 @@ export const LanyardCard: React.FC = () => {
                 <React.Fragment key={`${word}-${wi}`}>
                   <span aria-hidden="true" className="inline-block whitespace-nowrap">
                     {Array.from(word).map((ch, ci) => {
-                      const delay = (0.7 + letterIndex * 0.022) * pace;
+                      const delay = (0.75 + letterIndex * 0.02) * pace;
                       letterIndex += 1;
                       return (
                         <motion.span
                           key={ci}
-                          className="inline-block"
-                          initial={reduce ? false : { y: '0.6em', rotateX: -90, opacity: 0 }}
-                          animate={{ y: '0em', rotateX: 0, opacity: 1 }}
-                          transition={{ delay, duration: 0.9 * pace, ease: EASE_OUT }}
+                          className="inline-block origin-bottom"
+                          initial={reduce ? false : { y: '0.5em', rotateX: -38, opacity: 0 }}
+                          animate={
+                            introDone
+                              ? { y: '0em', rotateX: 0, opacity: 1 }
+                              : { y: '0.5em', rotateX: -38, opacity: 0 }
+                          }
+                          transition={
+                            introDone
+                              ? { delay, duration: 0.95 * pace, ease: EASE_OUT }
+                              : { duration: 0 }
+                          }
                         >
                           {ch}
                         </motion.span>
@@ -493,11 +921,19 @@ export const LanyardCard: React.FC = () => {
             </h1>
           </motion.div>
 
-          {/* Foto: naik dari bawah seperti tirai, lalu garis pemindai merah melintasinya */}
+          {/* FOTO: terbentuk dari butiran halus monokrom yang menyatu lembut */}
           <div className="row-start-1 col-start-1 relative md:absolute md:bottom-0 md:left-1/2 md:-translate-x-1/2 z-0 pointer-events-none mx-auto md:mx-0 w-[72%] md:w-[52%] h-[380px] sm:h-[440px] md:h-[110%]">
             <svg className="absolute h-0 w-0" aria-hidden="true" focusable="false">
               <defs>
-                <filter id="photo-grain" colorInterpolationFilters="sRGB">
+                <filter
+                  id="photo-grain"
+                  x="-10%"
+                  y="-10%"
+                  width="120%"
+                  height="120%"
+                  colorInterpolationFilters="sRGB"
+                >
+                  {/* Tekstur film grain halus */}
                   <feTurbulence
                     type="fractalNoise"
                     baseFrequency="0.85"
@@ -517,76 +953,139 @@ export const LanyardCard: React.FC = () => {
                     <feFuncB type="linear" slope="0.8" intercept="0.1" />
                   </feComponentTransfer>
                   <feBlend in="SourceGraphic" in2="soft" mode="overlay" result="blended" />
-                  <feComposite in="blended" in2="SourceAlpha" operator="in" />
+                  <feComposite
+                    in="blended"
+                    in2="SourceAlpha"
+                    operator="in"
+                    result="grained"
+                  />
+
+                  {/* Dispersi butiran pasir halus (skala rendah agar menyatu lembut) */}
+                  <feTurbulence
+                    type="fractalNoise"
+                    baseFrequency="0.72"
+                    numOctaves="2"
+                    seed="7"
+                    result="scatter"
+                  />
+                  <feDisplacementMap
+                    ref={dispRef}
+                    in="grained"
+                    in2="scatter"
+                    scale={reduce ? 0 : 26}
+                    xChannelSelector="R"
+                    yChannelSelector="G"
+                  />
                 </filter>
               </defs>
             </svg>
 
-            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_35%,rgba(255,255,255,0.12),transparent_60%)]" />
-            <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-[70%] h-[6%] rounded-[50%] bg-black/90 blur-xl" />
+            {/* Aura belakang foto */}
+            <motion.div
+              initial={reduce ? false : { opacity: 0, scale: 0.85 }}
+              animate={introDone ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.85 }}
+              transition={
+                introDone
+                  ? { delay: 0.25 * pace, duration: 1.6 * pace, ease: EASE_OUT }
+                  : { duration: 0 }
+              }
+              className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_35%,rgba(255,255,255,0.12),transparent_60%)]"
+            />
+            <motion.div
+              initial={reduce ? false : { opacity: 0, scaleX: 0.5 }}
+              animate={introDone ? { opacity: 1, scaleX: 1 } : { opacity: 0, scaleX: 0.5 }}
+              transition={
+                introDone
+                  ? { delay: 0.95 * pace, duration: 1.1 * pace, ease: EASE_OUT }
+                  : { duration: 0 }
+              }
+              className="absolute bottom-0 left-1/2 -translate-x-1/2 w-[70%] h-[6%] rounded-[50%] bg-black/90 blur-xl"
+            />
+
+            {/* Lapisan butiran halus monokrom yang menyatu membentuk siluet foto */}
+            <ParticleRevealCanvas
+              active={introDone}
+              pace={pace}
+              isMobile={isMobile}
+              reduce={reduce}
+              sampledRef={sampledRef}
+            />
 
             {/* Lapisan 1: saat scroll, foto tenggelam dan sedikit membesar */}
             <motion.div
               style={{ y: photoScrollY, scale: photoScrollScale, transformPerspective: 1000 }}
               className="relative w-full h-full"
             >
-              {/* Lapisan 2: intro naik dari bawah, lalu miring 3D mengikuti kursor */}
+              {/* Lapisan 2: fade-in lembut seiring butiran menyatu, lalu miring 3D ikut kursor */}
               <motion.div
-                initial={reduce ? false : { clipPath: 'inset(100% 0% 0% 0%)', opacity: 0, y: 60 }}
-                animate={{ clipPath: 'inset(0% 0% 0% 0%)', opacity: 1, y: 0 }}
-                transition={{ delay: 0.2 * pace, duration: 1.4 * pace, ease: EASE_OUT }}
+                initial={
+                  reduce
+                    ? false
+                    : { opacity: 0, scale: 1.03, ...(isMobile ? {} : { filter: 'blur(4px)' }) }
+                }
+                animate={
+                  introDone
+                    ? { opacity: 1, scale: 1, ...(isMobile ? {} : { filter: 'blur(0px)' }) }
+                    : { opacity: 0, scale: 1.03, ...(isMobile ? {} : { filter: 'blur(4px)' }) }
+                }
+                transition={
+                  introDone
+                    ? { delay: 0.55 * pace, duration: 1.75 * pace, ease: EASE_OUT }
+                    : { duration: 0 }
+                }
                 style={{
                   rotateX: photoRotateX,
                   rotateY: photoRotateY,
-                  filter: 'url(#photo-grain)',
+                  transformOrigin: '50% 80%',
                 }}
                 className="relative w-full h-full"
               >
-                <motion.img
-                  src={PHOTO_URL}
-                  alt="Daniel Paulus, S.Kom"
-                  draggable={false}
-                  style={{
-                    x: photoX,
-                    scale: 1.15,
-                    transformOrigin: '50% 100%',
-                    filter: PHOTO_FILTER,
-                  }}
-                  animate={reduce ? undefined : { y: [0, -6, 0] }}
-                  transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
-                  className="w-full h-full object-contain object-bottom"
-                />
+                <div style={{ filter: 'url(#photo-grain)' }} className="w-full h-full">
+                  <motion.img
+                    src={PHOTO_URL}
+                    alt="Daniel Paulus, S.Kom"
+                    draggable={false}
+                    style={{
+                      x: photoX,
+                      scale: 1.15,
+                      transformOrigin: '50% 100%',
+                      filter: PHOTO_FILTER,
+                    }}
+                    animate={reduce ? undefined : { y: [0, -6, 0] }}
+                    transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
+                    className="w-full h-full object-contain object-bottom"
+                  />
+                </div>
               </motion.div>
             </motion.div>
-
-            {/* Garis pemindai merah yang turun melintasi foto saat muncul */}
-            <motion.div
-              aria-hidden
-              initial={reduce ? false : { top: '0%', opacity: 0 }}
-              animate={reduce ? { opacity: 0 } : { top: '100%', opacity: [0, 1, 1, 0] }}
-              transition={{ delay: 0.25 * pace, duration: 1.6 * pace, ease: 'easeInOut' }}
-              className="pointer-events-none absolute inset-x-0 z-10 h-[2px] bg-red-500 shadow-[0_0_20px_6px_rgba(239,68,68,0.55)]"
-            />
           </div>
         </div>
 
-        {/* 4. Menu navigasi kanan atas, garis bawah tergambar saat muncul */}
+        {/* 4. Menu navigasi kanan atas */}
         <nav className="order-2 md:order-none relative md:absolute md:right-14 md:top-[15%] z-30 flex md:flex-col items-end justify-end gap-5 md:gap-4 px-5 md:px-0 py-4 md:py-0">
           {NAV_ITEMS.map((item, i) => (
             <motion.a
               key={item.href}
               href={item.href}
-              initial={reduce ? false : { opacity: 0, x: 30 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: (1.1 + i * 0.1) * pace, duration: 0.6 * pace, ease: EASE_OUT }}
+              initial={reduce ? false : { opacity: 0, x: 24 }}
+              animate={introDone ? { opacity: 1, x: 0 } : { opacity: 0, x: 24 }}
+              transition={
+                introDone
+                  ? { delay: (0.9 + i * 0.11) * pace, duration: 0.8 * pace, ease: EASE_OUT }
+                  : { duration: 0 }
+              }
               className="group relative text-xs md:text-sm font-semibold uppercase tracking-[0.2em] text-white/85 hover:text-red-400 transition-colors"
             >
               {item.label}
               <motion.span
                 aria-hidden
                 initial={reduce ? false : { scaleX: 0 }}
-                animate={{ scaleX: 1 }}
-                transition={{ delay: (1.4 + i * 0.1) * pace, duration: 0.6 * pace, ease: EASE_OUT }}
+                animate={introDone ? { scaleX: 1 } : { scaleX: 0 }}
+                transition={
+                  introDone
+                    ? { delay: (1.15 + i * 0.11) * pace, duration: 0.8 * pace, ease: EASE_OUT }
+                    : { duration: 0 }
+                }
                 className="absolute -bottom-1 left-0 right-0 h-px origin-left bg-white/40 group-hover:bg-red-500 transition-colors"
               />
             </motion.a>
@@ -607,20 +1106,26 @@ export const LanyardCard: React.FC = () => {
             ABOUT ME
           </motion.p>
           <motion.p {...reveal(1)} className="text-sm md:text-base text-white/90 leading-relaxed">
-            Hi, I am Daniel Kristiadi Paulus, S.Kom, a graduate in Informatics from Khairun University in Ternate, North Maluku.
-            My undergraduate thesis focused on implementing K-Means clustering to identify climate and weather patterns in Ternate,
-            combining data verification, exploratory analysis, and visual dashboards to turn raw environmental records into actionable insights.
+            Hi, I am Daniel Kristiadi Paulus, S.Kom, a graduate in Informatics from Khairun
+            University in Ternate, North Maluku. My undergraduate thesis focused on implementing
+            K-Means clustering to identify climate and weather patterns in Ternate, combining data
+            verification, exploratory analysis, and visual dashboards to turn raw environmental
+            records into actionable insights.
           </motion.p>
           <motion.p {...reveal(2)} className="text-sm md:text-base text-white/90 leading-relaxed">
-            Beyond academics, I have built hands-on experience in leadership and community service serving as KKN (Kubermas) Coordinator
-            in Kelurahan Soa across 18 community initiatives and contributing to HMTI Khairun (Hublu &amp; Humas), alongside organizational
-            roles in PMK and GMKI. My practical work internship in the Livestock Division at the Department of Agriculture of North Maluku
-            further strengthened my discipline in field monitoring and building information systems for public-sector workflows.
+            Beyond academics, I have built hands-on experience in leadership and community service
+            serving as KKN (Kubermas) Coordinator in Kelurahan Soa across 18 community initiatives
+            and contributing to HMTI Khairun (Hublu &amp; Humas), alongside organizational roles in
+            PMK and GMKI. My practical work internship in the Livestock Division at the Department
+            of Agriculture of North Maluku further strengthened my discipline in field monitoring
+            and building information systems for public-sector workflows.
           </motion.p>
           <motion.p {...reveal(3)} className="text-sm md:text-base text-white/90 leading-relaxed">
-            In software engineering, I work across full-stack web development, interactive data dashboards, desktop utilities, and mobile apps using
-            Python, Streamlit, Flutter/Dart, Firebase, and OCR tooling with a strong focus on clean UI/UX and dark-mode interfaces. I am open
-            to full-time roles, internships, and collaborative projects in software engineering, data analytics, and product development.
+            In software engineering, I work across full-stack web development, interactive data
+            dashboards, desktop utilities, and mobile apps using Python, Streamlit, Flutter/Dart,
+            Firebase, and OCR tooling with a strong focus on clean UI/UX and dark-mode interfaces.
+            I am open to full-time roles, internships, and collaborative projects in software
+            engineering, data analytics, and product development.
           </motion.p>
 
           {/* Tombol View CV */}
@@ -673,11 +1178,23 @@ export const LanyardCard: React.FC = () => {
             </AnimatePresence>
           </motion.div>
 
-          {/* Bingkai: terbuka dari atas seperti tirai, dan miring mengikuti kursor */}
+          {/* Bingkai: terbuka lembut dari tengah */}
           <motion.div
-            initial={reduce ? false : { clipPath: 'inset(0% 0% 100% 0% round 12px)', opacity: 0 }}
-            animate={{ clipPath: 'inset(0% 0% 0% 0% round 12px)', opacity: 1 }}
-            transition={{ delay: 1.5 * pace, duration: 1.1 * pace, ease: EASE_OUT }}
+            initial={
+              reduce
+                ? false
+                : { clipPath: 'inset(50% 0% 50% 0% round 12px)', opacity: 0 }
+            }
+            animate={
+              introDone
+                ? { clipPath: 'inset(0% 0% 0% 0% round 12px)', opacity: 1 }
+                : { clipPath: 'inset(50% 0% 50% 0% round 12px)', opacity: 0 }
+            }
+            transition={
+              introDone
+                ? { delay: 1.25 * pace, duration: 1.15 * pace, ease: EASE_OUT }
+                : { duration: 0 }
+            }
             style={{
               rotateX: cardRotateX,
               rotateY: cardRotateY,
@@ -693,33 +1210,49 @@ export const LanyardCard: React.FC = () => {
             <motion.span
               aria-hidden
               initial={reduce ? false : { scale: 0, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ delay: 2.0 * pace, duration: 0.5 * pace, ease: EASE_OUT }}
+              animate={introDone ? { scale: 1, opacity: 1 } : { scale: 0, opacity: 0 }}
+              transition={
+                introDone
+                  ? { delay: 1.65 * pace, duration: 0.65 * pace, ease: EASE_OUT }
+                  : { duration: 0 }
+              }
               className="pointer-events-none absolute top-2 left-2 z-20 h-3.5 w-3.5 origin-top-left border-t-2 border-l-2 border-red-500"
             />
             <motion.span
               aria-hidden
               initial={reduce ? false : { scale: 0, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ delay: 2.1 * pace, duration: 0.5 * pace, ease: EASE_OUT }}
+              animate={introDone ? { scale: 1, opacity: 1 } : { scale: 0, opacity: 0 }}
+              transition={
+                introDone
+                  ? { delay: 1.75 * pace, duration: 0.65 * pace, ease: EASE_OUT }
+                  : { duration: 0 }
+              }
               className="pointer-events-none absolute top-2 right-2 z-20 h-3.5 w-3.5 origin-top-right border-t-2 border-r-2 border-red-500"
             />
             <motion.span
               aria-hidden
               initial={reduce ? false : { scale: 0, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ delay: 2.2 * pace, duration: 0.5 * pace, ease: EASE_OUT }}
+              animate={introDone ? { scale: 1, opacity: 1 } : { scale: 0, opacity: 0 }}
+              transition={
+                introDone
+                  ? { delay: 1.85 * pace, duration: 0.65 * pace, ease: EASE_OUT }
+                  : { duration: 0 }
+              }
               className="pointer-events-none absolute bottom-2 left-2 z-20 h-3.5 w-3.5 origin-bottom-left border-b-2 border-l-2 border-amber-300/80"
             />
             <motion.span
               aria-hidden
               initial={reduce ? false : { scale: 0, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ delay: 2.3 * pace, duration: 0.5 * pace, ease: EASE_OUT }}
+              animate={introDone ? { scale: 1, opacity: 1 } : { scale: 0, opacity: 0 }}
+              transition={
+                introDone
+                  ? { delay: 1.95 * pace, duration: 0.65 * pace, ease: EASE_OUT }
+                  : { duration: 0 }
+              }
               className="pointer-events-none absolute bottom-2 right-2 z-20 h-3.5 w-3.5 origin-bottom-right border-b-2 border-r-2 border-amber-300/80"
             />
 
-            {/* Area foto: klik untuk memperbesar */}
+            {/* Area foto */}
             <div
               role="button"
               tabIndex={0}
@@ -729,13 +1262,16 @@ export const LanyardCard: React.FC = () => {
               style={{ background: currentEdit.glow }}
               className="group/photo relative h-[240px] sm:h-[275px] w-full cursor-zoom-in overflow-hidden rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
             >
-              {/* Foto berganti dengan wipe dari kiri ke kanan */}
               <AnimatePresence mode="wait">
                 <motion.img
                   key={`${currentEdit.tag}-${activeSlide}`}
                   src={currentEdit.src}
                   alt={currentEdit.title}
-                  initial={reduce ? false : { opacity: 0, clipPath: 'inset(0% 100% 0% 0%)', scale: 1.04 }}
+                  initial={
+                    reduce
+                      ? false
+                      : { opacity: 0, clipPath: 'inset(0% 100% 0% 0%)', scale: 1.04 }
+                  }
                   animate={{ opacity: 1, clipPath: 'inset(0% 0% 0% 0%)', scale: 1 }}
                   exit={{ opacity: 0, scale: 0.98 }}
                   transition={{ duration: 0.7 * pace, ease: EASE_OUT }}
@@ -744,7 +1280,6 @@ export const LanyardCard: React.FC = () => {
                 />
               </AnimatePresence>
 
-              {/* Ikon perbesar: muncul saat di-hover, selalu terlihat samar di HP */}
               <span
                 aria-hidden
                 className="pointer-events-none absolute top-2.5 left-2.5 z-20 rounded-md bg-black/60 p-1.5 text-white/80 opacity-70 md:opacity-0 md:group-hover/photo:opacity-100 transition"
@@ -752,19 +1287,17 @@ export const LanyardCard: React.FC = () => {
                 <Maximize2 className="h-3.5 w-3.5" />
               </span>
 
-              {/* Tombol view work di dalam bingkai */}
-              {/* Tombol view work di dalam bingkai */}
               <a
                 href="https://drive.google.com/drive/folders/1TYrTstcHC_QEUHWPtcqG_FMO6hvpTYN-?usp=sharing"
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={stopClick}
                 className="absolute right-3.5 bottom-3.5 z-20 inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-500 transition-colors text-white text-xs font-semibold px-3.5 py-2 rounded-md shadow-lg shadow-red-900/50"
               >
                 view work
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </a>
 
-              {/* Tombol prev/next saat hover */}
               {EDIT_GALLERY.length > 1 && (
                 <>
                   <button
@@ -803,7 +1336,9 @@ export const LanyardCard: React.FC = () => {
                     onClick={() => setActiveSlide(idx)}
                     aria-label={`Pilih ${item.title}`}
                     className={`h-1.5 rounded-full transition-all ${
-                      idx === activeSlide ? 'w-6 bg-red-600' : 'w-2 bg-white/30 hover:bg-white/60'
+                      idx === activeSlide
+                        ? 'w-6 bg-red-600'
+                        : 'w-2 bg-white/30 hover:bg-white/60'
                     }`}
                   />
                 ))}
@@ -813,6 +1348,7 @@ export const LanyardCard: React.FC = () => {
         </div>
       </div>
 
+      {typeof document !== 'undefined' ? createPortal(introStageOverlay, document.body) : null}
       {typeof document !== 'undefined' ? createPortal(lightbox, document.body) : null}
     </section>
   );
