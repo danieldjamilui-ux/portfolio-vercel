@@ -5,6 +5,7 @@ import { Skills } from "./components/Skills";
 import { Contact } from "./components/Contact";
 import { ScrollProgress } from "./components/ScrollProgress";
 import { ParticlesBackground } from "./components/ParticlesBackground";
+import { MiniGame } from "./components/MiniGame";
 
 export default function App() {
   const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 });
@@ -42,13 +43,17 @@ export default function App() {
         <Contact />
       </main>
 
-      <footer className="relative z-10 bg-neutral-950 border-t border-white/10 py-8">
-        <div className="container mx-auto px-4 flex flex-col items-center gap-3">
+      <footer className="relative z-10 bg-neutral-950 border-t border-white/10">
+        {/* Mini game di bagian paling bawah, di atas teks hak cipta */}
+        <MiniGame />
+
+        <div className="container mx-auto px-4 py-8 flex flex-col items-center gap-3">
           <div className="h-1 w-12 bg-red-600" />
           <p className="text-sm text-white/50">
             © {new Date().getFullYear()}{" "}
-            <span className="font-bold text-white">Daniel Paulus | Built with React, TypeScript &amp;
-          Tailwind CSS</span>
+            <span className="font-bold text-white">
+              Daniel Paulus | Built with React, TypeScript &amp; Tailwind CSS
+            </span>
           </p>
         </div>
       </footer>
