@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   animate,
@@ -44,6 +44,9 @@ const TITLE_FONT = "'Anton', Impact, 'Haettenschweiler', sans-serif";
 const INTRO_NAME_WORDS = ['DANIEL', 'PAULUS'];
 const INTRO_PORTFOLIO = 'PORTFOLIO';
 
+// Total durasi intro (detik, desktop). Seluruh sekuens dan durasi tahap intro mengikuti nilai ini
+const INTRO_TOTAL_S = 4.8;
+
 // Foto-foto untuk bingkai Publication Design (berganti otomatis)
 const GALLERY_URLS = [
   'https://res.cloudinary.com/ddmlcj32g/image/upload/v1797997321/SaveClip.App_567209305_17878506753419763_2777383329348200980_n_ilft50.webp',
@@ -85,6 +88,24 @@ const PHOTO_FILTER = [
 ].join(' ');
 
 const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const EASE_IRIS: [number, number, number, number] = [0.76, 0, 0.24, 1];
+const EASE_BACK: [number, number, number, number] = [0.34, 1.56, 0.64, 1];
+
+// Tekstur grain film (SVG noise sebagai data URI)
+const GRAIN_SVG = `<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(#n)'/></svg>`;
+const GRAIN_BG = `url("data:image/svg+xml;utf8,${encodeURIComponent(GRAIN_SVG)}")`;
+
+// Gerakan grain yang bergeser kecil secara patah-patah
+const CINE_STYLES = `
+@keyframes cine-grain {
+  0%   { transform: translate(0, 0); }
+  20%  { transform: translate(-4%, -3%); }
+  40%  { transform: translate(3%, 4%); }
+  60%  { transform: translate(-3%, 2%); }
+  80%  { transform: translate(4%, -4%); }
+  100% { transform: translate(0, 0); }
+}
+`;
 
 type Offset = { x?: number; y?: number };
 type Device = { isMobile: boolean; canHover: boolean };
@@ -290,6 +311,231 @@ const ParticleRevealCanvas: React.FC<{
   );
 };
 
+// ===== INTRO SINEMATIK ALA EDITOR VIDEO =====
+
+type CinematicIntroProps = {
+  pace: number;
+  isMobile: boolean;
+  onSkip: () => void;
+};
+
+const CinematicIntro: React.FC<CinematicIntroProps> = ({ pace, isMobile, onSkip }) => {
+  const t = (s: number) => s * pace;
+  const durationS = INTRO_TOTAL_S * pace;
+  // Efek blur hanya di desktop agar HP tetap ringan
+  const blurIn = (px: number) => (isMobile ? {} : { filter: `blur(${px}px)` });
+  const blurOut = isMobile ? {} : { filter: 'blur(0px)' };
+
+  // Lewati intro dengan Esc, Enter, atau Spasi
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') onSkip();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onSkip]);
+
+  let nameIdx = 0;
+
+  return (
+    <motion.div
+      onClick={onSkip}
+      // Shutter: frame terbuka dari garis tengah ke layar penuh
+      initial={{ clipPath: 'inset(49.6% 0% 49.6% 0%)' }}
+      animate={{ clipPath: 'inset(0% 0% 0% 0%)' }}
+      transition={{ duration: t(0.9), ease: EASE_IRIS }}
+      // Wipe ke atas saat intro selesai, hero muncul di baliknya
+      exit={{
+        clipPath: 'inset(0% 0% 100% 0%)',
+        transition: { duration: t(0.95), ease: EASE_IRIS },
+      }}
+      className="fixed inset-0 z-50 overflow-hidden bg-[#050507] select-none cursor-pointer"
+    >
+      <style>{CINE_STYLES}</style>
+
+      {/* Cahaya merah studio yang mengembang perlahan */}
+      <motion.div
+        aria-hidden
+        initial={{ opacity: 0, scale: 0.6 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ duration: t(2.2), ease: EASE_OUT }}
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(ellipse 55% 42% at 50% 50%, rgba(220,38,38,0.22), rgba(0,0,0,0) 72%)',
+        }}
+      />
+
+      {/* Vignette */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 z-[1]"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, rgba(0,0,0,0) 40%, rgba(0,0,0,0.92) 100%)',
+        }}
+      />
+
+      {/* Garis merah di tengah: sumbu shutter yang menyala lalu memudar */}
+      <motion.div
+        aria-hidden
+        initial={{ scaleX: 0, opacity: 1 }}
+        animate={{ scaleX: [0, 1, 1], opacity: [1, 1, 0] }}
+        transition={{ duration: t(1.1), times: [0, 0.5, 1], ease: EASE_OUT }}
+        className="pointer-events-none absolute left-0 right-0 top-1/2 z-[2] h-px bg-red-500"
+        style={{ boxShadow: '0 0 14px 2px rgba(220,38,38,0.7)' }}
+      />
+
+      {/* Grain film yang bergerak */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute z-[3] opacity-[0.1]"
+        style={{
+          inset: '-20%',
+          backgroundImage: GRAIN_BG,
+          mixBlendMode: 'screen',
+          animation: 'cine-grain 0.5s steps(5) infinite',
+        }}
+      />
+
+      {/* Dolly-in perlahan selama intro berjalan */}
+      <motion.div
+        initial={{ scale: 1.08 }}
+        animate={{ scale: 1 }}
+        transition={{ duration: durationS, ease: 'linear' }}
+        className="absolute inset-0 z-10"
+      >
+        {/* BABAK 1: "Hello, I'm" dan nama */}
+        <motion.div
+          animate={{ opacity: 0, scale: 1.03 }}
+          transition={{ delay: t(2.6), duration: t(0.25), ease: 'easeIn' }}
+          className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center"
+        >
+          <div className="overflow-hidden">
+            <motion.p
+              initial={{ y: '120%', opacity: 0, skewY: 6, ...blurIn(8) }}
+              animate={{ y: '0%', opacity: 1, skewY: 0, ...blurOut }}
+              transition={{ delay: t(0.8), duration: t(0.9), ease: EASE_OUT }}
+              className="italic text-base font-light text-white/70 sm:text-xl"
+            >
+              Hello, I&apos;m
+            </motion.p>
+          </div>
+
+          <motion.h2
+            aria-label="Daniel Paulus"
+            initial={{ letterSpacing: '0.32em' }}
+            animate={{ letterSpacing: '-0.02em' }}
+            transition={{ delay: t(0.95), duration: t(1.9), ease: EASE_OUT }}
+            className="mt-2 flex flex-wrap items-center justify-center gap-x-3 text-4xl font-black uppercase leading-none text-white sm:gap-x-4 sm:text-6xl md:text-7xl"
+          >
+            {INTRO_NAME_WORDS.map((word) => (
+              <span key={word} className="inline-flex">
+                {Array.from(word).map((ch, ci) => {
+                  const delay = t(1.0 + nameIdx * 0.05);
+                  nameIdx += 1;
+                  return (
+                    // Mask per huruf: huruf naik dari balik batas, seperti reveal di editor
+                    <span key={ci} className="inline-block overflow-hidden py-[0.06em]">
+                      <motion.span
+                        initial={{ y: '115%', opacity: 0, ...blurIn(8) }}
+                        animate={{ y: '0%', opacity: 1, ...blurOut }}
+                        transition={{ delay, duration: t(0.9), ease: EASE_OUT }}
+                        className="inline-block"
+                      >
+                        {ch}
+                      </motion.span>
+                    </span>
+                  );
+                })}
+              </span>
+            ))}
+          </motion.h2>
+
+          <motion.p
+            initial={{ opacity: 0, y: 8, letterSpacing: '0.6em' }}
+            animate={{ opacity: 1, y: 0, letterSpacing: '0.28em' }}
+            transition={{ delay: t(1.9), duration: t(1.0), ease: EASE_OUT }}
+            className="mt-4 flex items-center gap-2.5 text-[11px] font-medium uppercase text-white/55 sm:text-xs"
+          >
+            <span>S.Kom</span>
+            <span className="h-1 w-1 rounded-full bg-amber-300/80" />
+            <span>Informatics</span>
+          </motion.p>
+        </motion.div>
+
+        {/* BABAK 2: PORTFOLIO (muncul setelah wipe membuka layar) */}
+        <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+          <motion.div
+            aria-hidden
+            initial={{ opacity: 0 }}
+            animate={{ opacity: [0, 0.9, 0.5] }}
+            transition={{ delay: t(3.2), duration: t(1.6), times: [0, 0.25, 1], ease: 'easeOut' }}
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse 38% 22% at 50% 50%, rgba(220,38,38,0.35), rgba(0,0,0,0) 70%)',
+            }}
+          />
+
+          <motion.p
+            aria-label={INTRO_PORTFOLIO}
+            style={{ fontFamily: TITLE_FONT }}
+            initial={{ letterSpacing: '0.5em' }}
+            animate={{ letterSpacing: '0.12em' }}
+            transition={{ delay: t(3.2), duration: t(1.4), ease: EASE_OUT }}
+            className="relative flex text-4xl uppercase leading-none text-red-600 drop-shadow-[0_0_30px_rgba(220,38,38,0.45)] sm:text-6xl md:text-7xl"
+          >
+            {Array.from(INTRO_PORTFOLIO).map((ch, idx) => (
+              <motion.span
+                key={idx}
+                initial={{ opacity: 0, scale: 1.7, ...blurIn(14) }}
+                animate={{ opacity: 1, scale: 1, ...blurOut }}
+                transition={{ delay: t(3.2 + idx * 0.05), duration: t(0.8), ease: EASE_BACK }}
+                className="inline-block"
+              >
+                {ch}
+              </motion.span>
+            ))}
+          </motion.p>
+
+          <motion.div
+            aria-hidden
+            initial={{ scaleX: 0, opacity: 0 }}
+            animate={{ scaleX: 1, opacity: 1 }}
+            transition={{ delay: t(3.8), duration: t(0.8), ease: EASE_OUT }}
+            className="relative mt-6 h-px w-40 origin-center bg-gradient-to-r from-transparent via-red-500 to-transparent sm:w-72"
+          />
+
+          <motion.p
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: t(4.0), duration: t(0.6), ease: EASE_OUT }}
+            className="relative mt-4 text-[10px] font-medium uppercase tracking-[0.3em] text-white/55 sm:text-xs"
+          >
+            Daniel Paulus · S.Kom
+          </motion.p>
+        </div>
+      </motion.div>
+
+      {/* Transisi wipe merah (gaya cut editor): menutup nama, lalu membuka PORTFOLIO */}
+      <motion.div
+        aria-hidden
+        initial={{ clipPath: 'inset(0% 100% 0% 0%)' }}
+        animate={{
+          clipPath: [
+            'inset(0% 100% 0% 0%)',
+            'inset(0% 0% 0% 0%)',
+            'inset(0% 0% 0% 100%)',
+          ],
+        }}
+        transition={{ delay: t(2.55), duration: t(0.95), times: [0, 0.5, 1], ease: EASE_IRIS }}
+        className="pointer-events-none absolute inset-0 z-20 bg-red-600"
+      />
+    </motion.div>
+  );
+};
+
 export const LanyardCard: React.FC = () => {
   const reduce = useReducedMotion();
   const { isMobile, canHover } = useDevice();
@@ -306,10 +552,12 @@ export const LanyardCard: React.FC = () => {
   // Intensitas parallax dan scroll dikurangi di layar kecil
   const k = isMobile ? 0.5 : 1;
 
-  // Durasi babak pembuka (Nama -> PORTFOLIO -> menyambung halus ke Foto)
-  const introHoldMs = isMobile ? 2500 : 3000;
+  // Durasi intro dihitung dari total sekuens dan mengikuti pace
+  const introHoldMs = Math.round(INTRO_TOTAL_S * pace * 1000);
 
-  // Ambil sampel siluet foto di latar belakang selama babak nama diputar
+  const skipIntro = useCallback(() => setIntroDone(true), []);
+
+  // Ambil sampel siluet foto di latar belakang selama intro berjalan
   useEffect(() => {
     if (reduce) return;
     let cancelled = false;
@@ -363,7 +611,7 @@ export const LanyardCard: React.FC = () => {
     };
   }, [reduce]);
 
-  // Timer otomatis untuk mengakhiri panggung intro setelah nama & PORTFOLIO selesai
+  // Timer untuk mengakhiri intro setelah sekuens selesai
   useEffect(() => {
     if (reduce) {
       setIntroDone(true);
@@ -402,7 +650,7 @@ export const LanyardCard: React.FC = () => {
     return () => controls.stop();
   }, [introDone, pace, reduce]);
 
-  // Kunci scroll sementara saat tirai intro atau lightbox aktif
+  // Kunci scroll sementara saat intro atau lightbox aktif
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const shouldLock = (!introDone && !reduce) || isOpen;
@@ -415,7 +663,7 @@ export const LanyardCard: React.FC = () => {
     };
   }, [introDone, isOpen, reduce]);
 
-  // Animasi masuk hero: menunggu tirai intro selesai, lalu elemen masuk bertahap
+  // Animasi masuk hero: menunggu intro selesai, lalu elemen masuk bertahap
   const enter = (delay: number, { x = 0, y = 0 }: Offset = {}, duration = 0.95) => {
     const hidden = { opacity: 0, x, y, ...(isMobile ? {} : { filter: 'blur(6px)' }) };
     const shown = { opacity: 1, x: 0, y: 0, ...(isMobile ? {} : { filter: 'blur(0px)' }) };
@@ -491,7 +739,7 @@ export const LanyardCard: React.FC = () => {
     });
   }, []);
 
-  // Auto-rotate bingkai Publication Design.
+  // Auto-rotate bingkai Publication Design
   useEffect(() => {
     if (isPaused || isOpen || EDIT_GALLERY.length <= 1) return;
     const timer = window.setInterval(() => {
@@ -561,123 +809,17 @@ export const LanyardCard: React.FC = () => {
   const currentEdit = EDIT_GALLERY[activeSlide];
 
   let letterIndex = 0;
-  let introNameIdx = 0;
 
-  // TAHAP 1 & 2: Panggung Intro Editorial (Nama muncul santai huruf demi huruf -> PORTFOLIO -> transisi lembut ke foto)
+  // TAHAP INTRO: sekuens sinematik. Saat selesai, layar di-wipe ke atas dan hero muncul
   const introStageOverlay = (
     <AnimatePresence>
       {!introDone && !reduce && (
-        <motion.div
-          key="intro-stage-curtain"
-          onClick={() => setIntroDone(true)}
-          initial={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -28, scale: 1.015 }}
-          transition={{ duration: 0.95 * pace, ease: EASE_OUT }}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#060608] px-6 text-center select-none cursor-pointer overflow-hidden"
-        >
-          {/* Cahaya atmosfer studio yang bernapas halus */}
-          <motion.div
-            aria-hidden
-            initial={{ opacity: 0, scale: 0.7 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 1.5 * pace, ease: EASE_OUT }}
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                'radial-gradient(ellipse 52% 40% at 50% 50%, rgba(220,38,38,0.18), rgba(0,0,0,0) 72%)',
-            }}
-          />
-
-          <div className="relative z-10 flex flex-col items-center">
-            {/* 1a. "Hello, I'm" naik halus dari balik mask */}
-            <div className="overflow-hidden">
-              <motion.p
-                initial={{ y: '115%', opacity: 0 }}
-                animate={{ y: '0%', opacity: 1 }}
-                transition={{ delay: 0.08 * pace, duration: 0.8 * pace, ease: EASE_OUT }}
-                className="italic text-base sm:text-xl font-light text-white/70"
-              >
-                Hello, I&apos;m
-              </motion.p>
-            </div>
-
-            {/* 1b. Nama "DANIEL PAULUS" huruf satu per satu dengan ritme lebih tenang */}
-            <motion.h2
-              aria-label="Daniel Paulus"
-              initial={{ letterSpacing: '0.07em' }}
-              animate={{ letterSpacing: '-0.015em' }}
-              transition={{ delay: 0.25 * pace, duration: 1.25 * pace, ease: EASE_OUT }}
-              className="mt-2 flex flex-wrap items-center justify-center gap-x-3 sm:gap-x-4 text-3xl sm:text-5xl md:text-6xl font-black uppercase text-white"
-            >
-              {INTRO_NAME_WORDS.map((word) => (
-                <span key={word} className="inline-flex overflow-hidden py-1">
-                  {Array.from(word).map((ch, ci) => {
-                    const delay = (0.22 + introNameIdx * 0.055) * pace;
-                    introNameIdx += 1;
-                    return (
-                      <motion.span
-                        key={ci}
-                        initial={{ y: '108%', opacity: 0 }}
-                        animate={{ y: '0%', opacity: 1 }}
-                        transition={{ delay, duration: 0.8 * pace, ease: EASE_OUT }}
-                        className="inline-block"
-                      >
-                        {ch}
-                      </motion.span>
-                    );
-                  })}
-                </span>
-              ))}
-            </motion.h2>
-
-            {/* Gelar & bidang menyusul lembut */}
-            <motion.p
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.85 * pace, duration: 0.8 * pace, ease: EASE_OUT }}
-              className="mt-2 flex items-center gap-2.5 text-[11px] sm:text-xs font-medium uppercase tracking-[0.28em] text-white/55"
-            >
-              <span>S.Kom</span>
-              <span className="h-1 w-1 rounded-full bg-amber-300/80" />
-              <span>Informatics</span>
-            </motion.p>
-
-            {/* Garis tipis pemisah */}
-            <motion.div
-              aria-hidden
-              initial={{ scaleX: 0, opacity: 0 }}
-              animate={{ scaleX: 1, opacity: 1 }}
-              transition={{ delay: 1.05 * pace, duration: 0.8 * pace, ease: EASE_OUT }}
-              className="mt-5 h-px w-28 sm:w-40 origin-center bg-gradient-to-r from-transparent via-white/30 to-transparent"
-            />
-
-            {/* 2. Tulisan "PORTFOLIO" muncul huruf satu per satu dengan tempo lebih tenang */}
-            <motion.p
-              aria-label={INTRO_PORTFOLIO}
-              style={{ fontFamily: TITLE_FONT }}
-              initial={{ letterSpacing: '0.28em' }}
-              animate={{ letterSpacing: '0.18em' }}
-              transition={{ delay: 1.25 * pace, duration: 1.2 * pace, ease: EASE_OUT }}
-              className="mt-5 flex items-center justify-center overflow-hidden text-3xl sm:text-5xl md:text-6xl uppercase text-red-600 drop-shadow-[0_0_30px_rgba(220,38,38,0.38)]"
-            >
-              {Array.from(INTRO_PORTFOLIO).map((ch, idx) => (
-                <motion.span
-                  key={idx}
-                  initial={{ y: '105%', opacity: 0 }}
-                  animate={{ y: '0%', opacity: 1 }}
-                  transition={{
-                    delay: (1.28 + idx * 0.075) * pace,
-                    duration: 0.8 * pace,
-                    ease: EASE_OUT,
-                  }}
-                  className="inline-block"
-                >
-                  {ch}
-                </motion.span>
-              ))}
-            </motion.p>
-          </div>
-        </motion.div>
+        <CinematicIntro
+          key="cinematic-intro"
+          pace={pace}
+          isMobile={isMobile}
+          onSkip={skipIntro}
+        />
       )}
     </AnimatePresence>
   );
@@ -1016,21 +1158,36 @@ export const LanyardCard: React.FC = () => {
               style={{ y: photoScrollY, scale: photoScrollScale, transformPerspective: 1000 }}
               className="relative w-full h-full"
             >
-              {/* Lapisan 2: fade-in lembut seiring butiran menyatu, lalu miring 3D ikut kursor */}
+              {/* Lapisan 2: foto naik dari bawah (mask wipe ke atas, selaras dengan intro), lalu miring 3D */}
               <motion.div
                 initial={
                   reduce
                     ? false
-                    : { opacity: 0, scale: 1.03, ...(isMobile ? {} : { filter: 'blur(4px)' }) }
+                    : {
+                        opacity: 0,
+                        clipPath: 'inset(100% 0% 0% 0%)',
+                        scale: 1.03,
+                        ...(isMobile ? {} : { filter: 'blur(4px)' }),
+                      }
                 }
                 animate={
                   introDone
-                    ? { opacity: 1, scale: 1, ...(isMobile ? {} : { filter: 'blur(0px)' }) }
-                    : { opacity: 0, scale: 1.03, ...(isMobile ? {} : { filter: 'blur(4px)' }) }
+                    ? {
+                        opacity: 1,
+                        clipPath: 'inset(0% 0% 0% 0%)',
+                        scale: 1,
+                        ...(isMobile ? {} : { filter: 'blur(0px)' }),
+                      }
+                    : {
+                        opacity: 0,
+                        clipPath: 'inset(100% 0% 0% 0%)',
+                        scale: 1.03,
+                        ...(isMobile ? {} : { filter: 'blur(4px)' }),
+                      }
                 }
                 transition={
                   introDone
-                    ? { delay: 0.55 * pace, duration: 1.75 * pace, ease: EASE_OUT }
+                    ? { delay: 0.45 * pace, duration: 1.6 * pace, ease: EASE_OUT }
                     : { duration: 0 }
                 }
                 style={{
