@@ -33,7 +33,7 @@ const PHOTO_URL =
 
 // Link CV (Google Drive)
 const CV_URL =
-  'https://drive.google.com/drive/folders/1mfwhtTxYWpuZYLbIud5pMf1GeKgeWVf0?usp=sharing';
+  'https://drive.google.com/file/d/1JcRwhNWFdqMP0k7Y1aHaBl0HUmclUPEj/view';
 
 // Teks judul. Layout dan animasinya menyesuaikan panjang teks, jadi aman diganti kapan saja
 const TITLE_TEXT =
